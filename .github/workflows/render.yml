@@ -1,0 +1,62 @@
+name: Render Eight Extra Hours
+on:
+  workflow_dispatch:
+    inputs:
+      render:
+        description: Render the episode after source.zip is present in the repository root
+        required: true
+        type: boolean
+        default: true
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Check out project
+        uses: actions/checkout@v4
+      - name: Verify source archive
+        run: |
+          test -f source.zip || { echo "::error::source.zip is missing from the repository root"; exit 1; }
+      - name: Extract project
+        run: |
+          mkdir -p project
+          unzip -q source.zip -d project
+          PROJECT_DIR="$(find project -name package.json -printf '%h\n' | head -n 1)"
+          test -n "$PROJECT_DIR"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ${{ env.PROJECT_DIR }}/package-lock.json
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install system tools
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Install project dependencies
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: npm ci
+      - name: Type check
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: npm run typecheck
+      - name: Run project self-test
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: npm test
+      - name: Render episode
+        if: inputs.render
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: npm run ep:build -- eight-extra-hours --no-audio
+      - name: Upload render and review files
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eight-extra-hours-render
+          path: |
+            ${{ env.PROJECT_DIR }}/final/**
+            ${{ env.PROJECT_DIR }}/review/**
+          if-no-files-found: warn
